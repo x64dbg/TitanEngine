@@ -199,6 +199,13 @@ __declspec(dllexport) void TITCALL DebugLoop()
 
         // Event received, reset timeout counter
         consecutiveTimeouts = 0;
+
+        // Every event starts with DBG_CONTINUE: the code of the previous event must not leak into this
+        // one. An exception deferred with DBG_REPLY_LATER (a thread is in a single-step) left it in
+        // DBGCode, and the events that do not set it (CREATE_THREAD, LOAD_DLL, EXIT_THREAD...) were then
+        // replied DBG_REPLY_LATER too: Windows delivered the same CREATE_THREAD again and again (the
+        // thread added to the list each time), and TraceSetThreads all could hang (x32, TitanEngine).
+        DBGCode = DBG_CONTINUE;
         const uint64_t eventThreadKey = (uint64_t(DBGEvent.dwProcessId) << 32) | DBGEvent.dwThreadId;
         const bool completingDeferredException = DeferredExceptionThreads.count(eventThreadKey) != 0;
 
