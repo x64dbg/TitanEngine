@@ -235,7 +235,8 @@ __declspec(dllexport) bool TITCALL RequestPause(TitanPausePolicy MaximumPolicy, 
         return false;
     }
 
-    if(!EngineBeginPause((LPVOID)PauseCallback))
+    ULONGLONG pauseGeneration = 0;
+    if(!EngineBeginPause((LPVOID)PauseCallback, pauseGeneration))
     {
         if(EnginePauseShouldEscalate(MaximumPolicy))
             requestPauseBreakIn(); // The original, less intrusive request remains pending on failure.
@@ -275,20 +276,28 @@ __declspec(dllexport) bool TITCALL RequestPause(TitanPausePolicy MaximumPolicy, 
     }
 
     auto cip = GetContextDataEx(thread, UE_CIP);
-    auto armed = cip && SetBPX(cip, UE_SINGLESHOOT, (LPVOID)&EngineCompletePause);
+    auto armed = cip && SetBPX(cip, UE_SINGLESHOOT, (LPVOID)&EngineCompletePauseFromBreakpoint);
     if(armed)
+    {
+        EngineRecordPauseBreakpoint(pauseGeneration, cip);
         PostThreadMessageW(threadId, WM_NULL, 0, 0);
+    }
     auto resumed = ResumeThread(thread) != (DWORD)-1;
     EngineCloseHandle(thread);
     if(armed && resumed)
         return true;
     if(armed)
-        DeleteBPX(cip);
+        EngineClearPauseBreakpoint(pauseGeneration, cip);
 
     if(MaximumPolicy == UE_PAUSE_POLICY_AGGRESSIVE && requestPauseBreakIn())
         return true;
     EngineCancelPause();
     return false;
+}
+
+__declspec(dllexport) void TITCALL CancelPause()
+{
+    EngineCancelPause(true, false);
 }
 
 __declspec(dllexport) HANDLE TITCALL TitanCreateRemoteThread(HANDLE hProcess, LPTHREAD_START_ROUTINE start, LPVOID argument, DWORD creationFlags, LPDWORD threadId)

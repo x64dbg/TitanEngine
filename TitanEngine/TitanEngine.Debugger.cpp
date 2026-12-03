@@ -830,6 +830,7 @@ __declspec(dllexport) bool TITCALL AttachDebugger(DWORD ProcessId, bool KillOnEx
 __declspec(dllexport) bool TITCALL DetachDebugger(DWORD ProcessId)
 {
     RemoveAllBreakPoints(UE_OPTION_REMOVEALL);
+    EngineCancelPause(false);
     engineProcessIsNowDetached = true; // Request detach
     return true;
 }

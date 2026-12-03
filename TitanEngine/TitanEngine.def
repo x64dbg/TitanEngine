@@ -407,6 +407,7 @@ TitanCloseHandle
 ProcessIsWow64
 TitanTerminateProcess
 RequestPause
+CancelPause
 TitanCreateRemoteThread
 TitanSuspendThread
 TitanResumeThread

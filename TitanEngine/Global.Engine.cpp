@@ -37,22 +37,48 @@ namespace
 std::mutex pauseMutex;
 LPVOID pauseCallback = nullptr;
 ULONGLONG pauseRequestTime = 0;
+ULONG_PTR pauseBreakpointAddress = 0;
+ULONGLONG pauseGeneration = 0;
 ULONG_PTR pauseBreakInStart = 0;
 DWORD pauseBreakInThreadId = 0;
 bool pauseBreakInExpected = false;
 }
 
-bool EngineBeginPause(LPVOID Callback)
+bool EngineBeginPause(LPVOID Callback, ULONGLONG & Generation)
 {
     std::lock_guard<std::mutex> lock(pauseMutex);
     if(pauseCallback)
         return false;
     pauseCallback = Callback;
     pauseRequestTime = GetTickCount64();
-    pauseBreakInStart = 0;
-    pauseBreakInThreadId = 0;
-    pauseBreakInExpected = false;
+    pauseBreakpointAddress = 0;
+    Generation = ++pauseGeneration;
     return true;
+}
+
+void EngineRecordPauseBreakpoint(ULONGLONG Generation, ULONG_PTR Address)
+{
+    bool orphaned = false;
+    {
+        std::lock_guard<std::mutex> lock(pauseMutex);
+        if(pauseCallback && pauseGeneration == Generation)
+            pauseBreakpointAddress = Address;
+        else
+            orphaned = true;
+    }
+    if(orphaned && engineFileIsBeingDebugged && Address)
+        DeleteBPX(Address);
+}
+
+void EngineClearPauseBreakpoint(ULONGLONG Generation, ULONG_PTR Address)
+{
+    {
+        std::lock_guard<std::mutex> lock(pauseMutex);
+        if(pauseGeneration == Generation && pauseBreakpointAddress == Address)
+            pauseBreakpointAddress = 0;
+    }
+    if(Address)
+        DeleteBPX(Address);
 }
 
 bool EnginePauseShouldEscalate(TitanPausePolicy MaximumPolicy)
@@ -91,30 +117,57 @@ bool EngineIsPauseBreakInEvent(DWORD ThreadId)
     return pauseBreakInExpected && pauseBreakInThreadId && pauseBreakInThreadId == ThreadId;
 }
 
-void EngineCompletePause()
+static void engineCompletePauseInternal(bool DeleteBreakpoint)
 {
     LPVOID callback = nullptr;
+    ULONG_PTR bpAddress = 0;
     {
         std::lock_guard<std::mutex> lock(pauseMutex);
         callback = pauseCallback;
+        bpAddress = pauseBreakpointAddress;
         pauseCallback = nullptr;
         pauseRequestTime = 0;
+        pauseBreakpointAddress = 0;
+        pauseGeneration++;
         pauseBreakInStart = 0;
         pauseBreakInThreadId = 0;
         pauseBreakInExpected = false;
     }
+    if(DeleteBreakpoint && bpAddress)
+        DeleteBPX(bpAddress);
     if(callback)
         ((void(TITCALL*)())callback)();
 }
 
-void EngineCancelPause()
+void EngineCompletePause()
 {
-    std::lock_guard<std::mutex> lock(pauseMutex);
-    pauseCallback = nullptr;
-    pauseRequestTime = 0;
-    pauseBreakInStart = 0;
-    pauseBreakInThreadId = 0;
-    pauseBreakInExpected = false;
+    engineCompletePauseInternal(true);
+}
+
+void TITCALL EngineCompletePauseFromBreakpoint()
+{
+    engineCompletePauseInternal(false);
+}
+
+void EngineCancelPause(bool DeleteBreakpoint, bool ResetBreakIn)
+{
+    ULONG_PTR bpAddress = 0;
+    {
+        std::lock_guard<std::mutex> lock(pauseMutex);
+        bpAddress = pauseBreakpointAddress;
+        pauseCallback = nullptr;
+        pauseRequestTime = 0;
+        pauseBreakpointAddress = 0;
+        pauseGeneration++;
+        if(ResetBreakIn)
+        {
+            pauseBreakInStart = 0;
+            pauseBreakInThreadId = 0;
+            pauseBreakInExpected = false;
+        }
+    }
+    if(DeleteBreakpoint && bpAddress)
+        DeleteBPX(bpAddress);
 }
 
 // Global.Engine.functions:
